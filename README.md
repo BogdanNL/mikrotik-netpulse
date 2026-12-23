@@ -33,7 +33,7 @@ openssl s_client -connect "$host:$port" -servername "$host" </dev/null 2>/dev/nu
   sed 's/.*=/CERT_SHA256=/'
 ```
 
-Verify the fingerprint against a trusted copy of the router certificate before using it. Create a local `.env` file with permissions `600`. Replace the example values and paste the verified fingerprint after `CERT_SHA256=`. Leave it empty for a publicly trusted certificate matching the router hostname.
+Verify the fingerprint against a trusted copy of the router certificate before using it. Save these settings in a local `.env` file with permissions `600` or enter them directly in [Portainer](#run-from-ghcr-with-portainer). Replace the example values and paste the verified fingerprint after `CERT_SHA256=`. Leave it empty for a publicly trusted certificate matching the router hostname.
 
 ```dotenv
 ROUTER_URL=https://192.168.88.1
@@ -74,6 +74,40 @@ docker compose up -d
 ```
 
 Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Speed readings appear after two polls.
+
+### Run from GHCR with Portainer
+
+1. In your Docker Standalone environment, open **Stacks → Add stack**, name it `netpulse` and select [Web editor](https://docs.portainer.io/user/docker/stacks/add). To fix an existing stack, open its **Editor** and keep the same volume mapping to preserve your history.
+2. Paste the YAML below. It passes stack variables directly to the container. No `env_file` entry is needed.
+
+```yaml
+services:
+  netpulse:
+    image: ghcr.io/bogdannl/mikrotik-netpulse:latest
+    restart: unless-stopped
+    environment:
+      ROUTER_URL: "${ROUTER_URL:?Set ROUTER_URL}"
+      ROUTER_USER: "${ROUTER_USER:?Set ROUTER_USER}"
+      ROUTER_PASSWORD: "${ROUTER_PASSWORD:?Set ROUTER_PASSWORD}"
+      CERT_SHA256: "${CERT_SHA256:-}"
+      WAN: "${WAN:?Set WAN}"
+      TIME_ZONE: "${TIME_ZONE:?Set TIME_ZONE}"
+      POLL_SECONDS: "${POLL_SECONDS:-10}"
+      LISTEN: "0.0.0.0:8080"
+      DB_PATH: /data/stats.sqlite
+    ports:
+      - "${PUBLISH_IP:-127.0.0.1}:${PORT:-8080}:8080"
+    volumes:
+      - stats:/data
+
+volumes:
+  stats:
+```
+
+3. Under **Environment variables**, enter `ROUTER_URL`, `ROUTER_USER`, `ROUTER_PASSWORD`, `WAN` and `TIME_ZONE`, or select **Load variables from .env file**. For a self-signed certificate, also set `CERT_SHA256` to the [verified fingerprint](#configure-netpulse).
+4. Select **Deploy the stack** or **Update the stack**. If a required value is missing or empty, Compose names it in the error. Correct the value and redeploy.
+
+By default, the dashboard is available at [http://127.0.0.1:8080](http://127.0.0.1:8080) on the Docker host. For access from another device on a trusted LAN, set `PUBLISH_IP` to the Docker host's LAN address and open that address on port `8080`. The dashboard has no login. Keep it off the public internet.
 
 ### Run from GHCR with Docker CLI
 
