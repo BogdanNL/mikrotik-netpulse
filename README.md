@@ -21,6 +21,8 @@ NetPulse requires only read access to the RouterOS REST API. It runs independent
 
 Use Docker on Linux (AMD64 or ARM64) and a MikroTik router with HTTPS REST access. The monitoring account needs the [RouterOS policies](https://manual.mikrotik.com/docs/developer-guides/rest-api/#create-a-rest-user) `read`, `api` and `rest-api`.
 
+### Configure NetPulse
+
 For a self-signed certificate, replace the host and port below with your router's HTTPS endpoint. Run this in Bash to print the SHA-256 fingerprint without sending credentials.
 
 ```bash
@@ -42,7 +44,40 @@ WAN=ether1
 TIME_ZONE=Europe/Amsterdam
 ```
 
-Start NetPulse from the directory containing `.env`. Docker reads the values literally, so omit quotes around the password.
+### Run from GHCR with Docker Compose
+
+Save this as `compose.yaml` next to `.env` in a new directory. Docker pulls the prebuilt image for your CPU. No Git clone, Rust toolchain or local build is required.
+
+```yaml
+services:
+  netpulse:
+    image: ghcr.io/bogdannl/mikrotik-netpulse:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LISTEN: 0.0.0.0:8080
+      DB_PATH: /data/stats.sqlite
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+    volumes:
+      - stats:/data
+
+volumes:
+  stats:
+```
+
+Run these commands in that directory to install or update NetPulse. The `stats` volume keeps your history across updates. To pin a release, replace `:latest` with `:v0.1.0`.
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Speed readings appear after two polls.
+
+### Run from GHCR with Docker CLI
+
+To skip Compose, run the following command from the directory containing `.env`. Docker CLI reads values literally, so omit quotes around the password.
 
 ```bash
 docker run -d --name netpulse --restart unless-stopped \
@@ -51,7 +86,9 @@ docker run -d --name netpulse --restart unless-stopped \
   ghcr.io/bogdannl/mikrotik-netpulse:v0.1.0
 ```
 
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The first two polls establish the speed. To build from source instead, place `.env` in the cloned repository and run `docker compose up -d --build`.
+### Build from source
+
+Place `.env` in the cloned repository and run `docker compose up -d --build` with the repository's original `compose.yaml`.
 
 ## Screenshot
 
