@@ -1,5 +1,5 @@
 use super::*;
-use crate::db::{Sample, open, save};
+use crate::db::{Buffer, Sample, open};
 use chrono_tz::Europe::Amsterdam;
 use std::sync::Arc;
 
@@ -17,20 +17,26 @@ fn sample(t: i64, rx: u64, tx: u64) -> Sample {
 }
 fn fixture(samples: &[Sample]) -> Connection {
     let mut conn = open(":memory:").unwrap();
+    let mut buffer = Buffer::default();
     for s in samples {
-        save(&mut conn, s, 10000).unwrap();
+        buffer.push(s.clone(), 10000).unwrap();
     }
+    buffer.flush(&mut conn).unwrap();
     conn
 }
 fn query(conn: &Connection, now: i64, q: Range) -> Value {
-    let app = App {
+    let app = test_app();
+    data(conn, &app, q, now).unwrap()
+}
+fn test_app() -> App {
+    App {
         path: "".into(),
         wan: "test".into(),
         zone: Amsterdam,
         step: 10000,
         status: Arc::new(1.into()),
-    };
-    data(conn, &app, q, now).unwrap()
+        buffer: Arc::default(),
+    }
 }
 fn inspect(samples: &[Sample]) -> Value {
     query(
@@ -105,8 +111,8 @@ fn reset_reboot_switch_and_duplicates() {
     let mut d = sample(t + 30000, 3000, 4000);
     d.source = "other".into();
     d.uptime = 15;
-    let mut db = fixture(&[a, b, c, d.clone()]);
-    assert!(save(&mut db, &d, 10000).is_err());
+    let db = fixture(&[a, b, c, d.clone()]);
+    assert!(Buffer::load(&db).unwrap().push(d.clone(), 10000).is_err());
     assert_eq!(
         query(&db, d.at, Range::default())["total"],
         json!([null, 500])
@@ -172,4 +178,92 @@ fn month_keeps_peak_and_exact_totals() {
             .iter()
             .all(|d| d["partial"] == false)
     );
+}
+
+fn count(db: &Connection) -> i64 {
+    db.query_row("SELECT count(*) FROM samples", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn live_reports_match_committed_batches_and_restart() {
+    let t = at("2026-03-04") - 155_000;
+    let app = test_app();
+    let mut db = fixture(&[]);
+    let mut all = Vec::new();
+    for batch in 0..2 {
+        // The second batch starts with the persisted counter, as on restart.
+        let mut buffer = app.buffer.blocking_lock();
+        *buffer = Buffer::load(&db).unwrap();
+        for n in batch * 30..(batch + 1) * 30 {
+            let s = sample(
+                t + n * 10000,
+                9007199254740993 + n as u64 * 125000000,
+                n as u64 * 25000000,
+            );
+            buffer.push(s.clone(), app.step).unwrap();
+            all.push(s);
+        }
+        drop(buffer);
+        let now = all.last().unwrap().at;
+        let before = data(&db, &app, Range::default(), now).unwrap();
+        assert_eq!(before, inspect(&all));
+        assert_eq!(before["speed"], json!([100., 20.]));
+        assert_eq!(before["total"][0], (all.len() - 1) as u64 * 125000000);
+        assert_eq!(count(&db), batch * 30);
+        let mut buffer = app.buffer.blocking_lock();
+        buffer.flush(&mut db).unwrap();
+        buffer.flush(&mut db).unwrap();
+        drop(buffer);
+        assert_eq!(count(&db), (batch + 1) * 30);
+        assert_eq!(before, data(&db, &app, Range::default(), now).unwrap());
+    }
+}
+
+#[test]
+fn failed_batch_rolls_back_and_retries_without_losing_readings() {
+    let t = at("2026-04-04");
+    let app = test_app();
+    let mut db = fixture(&[]);
+    db.execute_batch(
+        "CREATE TRIGGER fail_second BEFORE INSERT ON samples
+        WHEN NEW.previous IS NOT NULL BEGIN SELECT RAISE(ABORT,'simulated failure'); END;",
+    )
+    .unwrap();
+    {
+        let mut buffer = app.buffer.blocking_lock();
+        buffer.push(sample(t, 0, 0), app.step).unwrap();
+        buffer.push(sample(t + 10000, 100, 20), app.step).unwrap();
+        assert!(buffer.flush(&mut db).is_err());
+        assert_eq!(count(&db), 0);
+        buffer.push(sample(t + 20000, 200, 30), app.step).unwrap();
+    }
+    let report = data(&db, &app, Range::default(), t + 20000).unwrap();
+    assert_eq!(report["total"], json!([200, 30]));
+    assert_eq!(report["status"], 4);
+    db.execute_batch("DROP TRIGGER fail_second").unwrap();
+    app.buffer.blocking_lock().flush(&mut db).unwrap();
+    assert_eq!(count(&db), 3);
+    let report = data(&db, &app, Range::default(), t + 20000).unwrap();
+    assert_eq!(report["total"], json!([200, 30]));
+    assert_eq!(report["status"], 1);
+}
+
+#[test]
+fn gap_across_midnight_and_reset_survive_flush() {
+    let t = at("2026-04-04");
+    let app = test_app();
+    let mut db = fixture(&[sample(t - 30000, 10, 20)]);
+    {
+        let mut buffer = app.buffer.blocking_lock();
+        *buffer = Buffer::load(&db).unwrap();
+        buffer.push(sample(t + 10000, 110, 220), app.step).unwrap();
+        buffer.push(sample(t + 20000, 0, 240), app.step).unwrap();
+    }
+    let now = t + 20000;
+    let before = data(&db, &app, Range::default(), now).unwrap();
+    assert_eq!(before["gaps"][0]["bytes"], json!([100, 200]));
+    assert_eq!(before["total"], json!([null, 20]));
+    app.buffer.blocking_lock().flush(&mut db).unwrap();
+    assert_eq!(before, data(&db, &app, Range::default(), now).unwrap());
 }

@@ -1,6 +1,6 @@
 use crate::{
     App,
-    db::{Traffic, counts},
+    db::{Interval, Traffic},
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, NaiveDate, TimeZone};
@@ -102,8 +102,13 @@ fn add(values: &mut Traffic, k: usize, n: u64) {
     *values[k].get_or_insert(0) += n;
 }
 
+struct History<'a> {
+    db: &'a Connection,
+    pending: Vec<Interval>,
+}
+
 fn summarize(
-    db: &Connection,
+    history: &History<'_>,
     zone: Tz,
     today: NaiveDate,
     first: i64,
@@ -126,18 +131,29 @@ fn summarize(
     let size = ((b - start + width as i64 - 1) / width as i64).max(1);
     let mut bucket = -1;
     let mut index = 0;
-    let mut stmt=db.prepare("SELECT previous,at,down,up,quality FROM samples WHERE at>?1 AND at<=coalesce((SELECT min(at) FROM samples WHERE at>=?2),?2) AND previous IS NOT NULL ORDER BY at")?;
-    let mut rows = stmt.query([a, b])?;
-    while let Some(row) = rows.next()? {
-        let p: i64 = row.get(0)?;
-        let t: i64 = row.get(1)?;
+    let mut stmt = history.db.prepare(
+        "SELECT previous,at,down,up,quality FROM samples WHERE at>?1
+         AND at<=coalesce((SELECT min(at) FROM samples WHERE at>=?2),?2)
+         AND previous IS NOT NULL ORDER BY at",
+    )?;
+    let disk = stmt.query_and_then([a, b], Interval::from_row)?;
+    let memory = history.pending.iter().copied().map(Ok);
+    for row in disk.chain(memory) {
+        let Interval {
+            previous,
+            at: t,
+            delta,
+            gap,
+        } = row?;
+        let Some(p) = previous else { continue };
+        if p >= b {
+            break;
+        }
         let l = p.max(a);
         let r = t.min(b);
         if r <= l {
             continue;
         }
-        let delta = counts(row, 2)?;
-        let gap = row.get_ref(4)?.as_str()? == "gap";
         let key = (l - start) / size;
         if key != bucket {
             out.points.push(Point {
@@ -206,31 +222,42 @@ pub fn data(db: &Connection, app: &App, q: Range, now: i64) -> Result<Value> {
     };
     ensure!(a >= 0 && a < b);
     let width = (q.width.unwrap_or(1200) / 2).clamp(100, 2000);
-    let first: Option<i64> = db.query_row("SELECT min(at) FROM samples", [], |r| r.get(0))?;
+    // The first SELECT pins the WAL read snapshot. Copy the RAM tail under
+    // the same lock as commit + clear, then release it before scanning history.
+    let (first, history, status) = {
+        let buffer = app.buffer.blocking_lock();
+        let first: Option<i64> = db.query_row("SELECT min(at) FROM samples", [], |r| r.get(0))?;
+        let pending = buffer.intervals();
+        let first = first.or_else(|| pending.first().map(|s| s.at));
+        let status = if buffer.write_failed {
+            4
+        } else {
+            app.status.load(Ordering::Relaxed)
+        };
+        (first, History { db, pending }, status)
+    };
     let mut stmt =
         db.prepare("SELECT previous,at,down,up,quality FROM samples ORDER BY at DESC LIMIT 44")?;
-    let mut rows = stmt.query([])?;
+    let disk = stmt.query_and_then([], Interval::from_row)?;
+    let memory = history.pending.iter().rev().copied().map(Ok);
     let mut recent = vec![];
     let mut last = None;
-    while let Some(row) = rows.next()? {
-        let t: i64 = row.get(1)?;
-        last.get_or_insert(t);
-        let mut speed = [None; 2];
-        if let Some(p) = row.get::<_, Option<i64>>(0)?
-            && row.get_ref(4)?.as_str()? != "gap"
-        {
-            speed = rates(counts(row, 2)?, t - p);
-        }
+    for row in memory.chain(disk).take(44) {
+        let interval = row?;
+        last.get_or_insert(interval.at);
+        let speed = match interval.previous {
+            Some(p) if !interval.gap => rates(interval.delta, interval.at - p),
+            _ => [None; 2],
+        };
         recent.push(speed);
     }
-    let status = app.status.load(Ordering::Relaxed);
     let stale = last.is_none_or(|t| now - t > 3 * app.step || t > now);
     let mut summary = Summary::default();
     let mut current = Summary::default();
     if let (Some(first), Some(last)) = (first, last) {
-        summary = summarize(db, zone, today, first, last, (a, b), width)?;
+        summary = summarize(&history, zone, today, first, last, (a, b), width)?;
         current = summarize(
-            db,
+            &history,
             zone,
             today,
             first,

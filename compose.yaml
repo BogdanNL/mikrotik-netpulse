@@ -15,6 +15,7 @@ services:
       CERT_SHA256: ${CERT_SHA256:-}
       CA_FILE: ${CA_FILE:-}
       POLL_SECONDS: ${POLL_SECONDS:-10}
+      FLUSH_SECONDS: ${FLUSH_SECONDS:-300}
       WAN: ${WAN:-VLAN300}
       TIME_ZONE: ${TIME_ZONE:-Europe/Amsterdam}
       DB_PATH: ${DB_PATH:-/data/stats.sqlite}

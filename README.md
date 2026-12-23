@@ -42,7 +42,13 @@ ROUTER_PASSWORD=replace-me
 CERT_SHA256=
 WAN=ether1
 TIME_ZONE=Europe/Amsterdam
+POLL_SECONDS=10
+FLUSH_SECONDS=300
 ```
+
+NetPulse polls every 10 seconds and saves the buffered readings in one SQLite transaction every 5 minutes by default. Charts, daily totals and CSV exports include the latest readings immediately. Adjust `POLL_SECONDS` and `FLUSH_SECONDS` independently. A normal stop flushes pending readings. A power loss or forced stop can lose readings since the last successful write.
+
+If SQLite cannot save a batch, NetPulse retries at the next flush. The buffer holds up to 10,000 readings (about 28 hours at the default polling rate). Once full, it skips new readings until the pending batch is saved, then releases the extra memory.
 
 ### Run from GHCR with Docker Compose
 
@@ -66,7 +72,7 @@ volumes:
   stats:
 ```
 
-Run these commands in that directory to install or update NetPulse. The `stats` volume keeps your history across updates. To pin a release, replace `:latest` with `:v0.1.0`.
+Run these commands in that directory to install or update NetPulse. The `stats` volume keeps your history across updates. To pin a release, replace `:latest` with `:v0.1.1`.
 
 ```bash
 docker compose pull
@@ -93,6 +99,7 @@ services:
       WAN: "${WAN:?Set WAN}"
       TIME_ZONE: "${TIME_ZONE:?Set TIME_ZONE}"
       POLL_SECONDS: "${POLL_SECONDS:-10}"
+      FLUSH_SECONDS: "${FLUSH_SECONDS:-300}"
       LISTEN: "0.0.0.0:8080"
       DB_PATH: /data/stats.sqlite
     ports:
@@ -117,7 +124,7 @@ To skip Compose, run the following command from the directory containing `.env`.
 docker run -d --name netpulse --restart unless-stopped \
   --env-file .env -e LISTEN=0.0.0.0:8080 -e DB_PATH=/data/stats.sqlite \
   -p 127.0.0.1:8080:8080 -v netpulse-data:/data \
-  ghcr.io/bogdannl/mikrotik-netpulse:v0.1.0
+  ghcr.io/bogdannl/mikrotik-netpulse:v0.1.1
 ```
 
 ### Build from source
