@@ -42,6 +42,10 @@ const fs = require("node:fs");
         ),
       );
       const checkPreferences = async (lang, dark) => {
+        assert.match(
+          await page.locator("footer").innerText(),
+          /NetPulse v\d+\.\d+\.\d+/,
+        );
         assert.equal(await page.locator("html").getAttribute("lang"), lang);
         assert.equal(await page.locator("html.dark").count(), Number(dark));
         assert.equal(

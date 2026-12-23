@@ -1,4 +1,4 @@
-use crate::db::Sample;
+use crate::{config::RouterConfig, db::Sample};
 use anyhow::{Context, Result, ensure};
 use reqwest::{Client, Url};
 use rustls::{
@@ -9,7 +9,7 @@ use rustls::{
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{env, fs, sync::Arc, time::Duration};
+use std::{fs, sync::Arc, time::Duration};
 
 #[derive(Debug)]
 struct Pin(String, WebPkiSupportedAlgorithms);
@@ -104,9 +104,9 @@ fn uptime(value: &str) -> Result<i64> {
 }
 
 impl Router {
-    pub fn new(wan: String) -> Result<Self> {
+    pub fn new(wan: String, config: RouterConfig) -> Result<Self> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let base = Url::parse(&env::var("ROUTER_URL")?)?;
+        let base = Url::parse(&config.url).context("ROUTER_URL must be a valid HTTPS URL")?;
         ensure!(
             base.scheme() == "https"
                 && base.username().is_empty()
@@ -116,28 +116,20 @@ impl Router {
                 && base.fragment().is_none(),
             "ROUTER_URL must be an HTTPS origin"
         );
-        let user = env::var("ROUTER_USER")?;
-        let password = match env::var("ROUTER_PASSWORD") {
-            Ok(value) if !value.is_empty() => value,
-            _ => fs::read_to_string(env::var("PASSWORD_FILE")?)?
-                .trim_end_matches(['\r', '\n'])
-                .to_string(),
-        };
-        ensure!(!user.is_empty() && !password.is_empty() && !wan.is_empty());
         let mut builder = Client::builder()
             .no_proxy()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(4));
-        let pin = env::var("CERT_SHA256")
-            .unwrap_or_default()
-            .replace(':', "")
-            .to_ascii_lowercase();
-        let ca = env::var("CA_FILE").unwrap_or_default();
+        let pin = config.pin.replace(':', "").to_ascii_lowercase();
         if !pin.is_empty() {
             ensure!(
-                pin.len() == 64 && pin.bytes().all(|b| b.is_ascii_hexdigit()) && ca.is_empty(),
-                "set one trust method"
+                config.ca.is_empty(),
+                "Set only one of CERT_SHA256 and CA_FILE"
+            );
+            ensure!(
+                pin.len() == 64 && pin.bytes().all(|b| b.is_ascii_hexdigit()),
+                "CERT_SHA256 must contain 64 hexadecimal digits"
             );
             let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
                 rustls::crypto::aws_lc_rs::default_provider(),
@@ -149,14 +141,18 @@ impl Router {
                 .with_custom_certificate_verifier(Arc::new(Pin(pin, algorithms)))
                 .with_no_client_auth();
             builder = builder.use_preconfigured_tls(tls);
-        } else if !ca.is_empty() {
-            builder = builder.add_root_certificate(reqwest::Certificate::from_pem(&fs::read(ca)?)?);
+        } else if !config.ca.is_empty() {
+            let pem = fs::read(config.ca).context("Cannot read the file specified by CA_FILE")?;
+            builder = builder.add_root_certificate(
+                reqwest::Certificate::from_pem(&pem)
+                    .context("Invalid PEM certificate in CA_FILE")?,
+            );
         }
         Ok(Self {
             client: builder.build()?,
             base,
-            user,
-            password,
+            user: config.user,
+            password: config.password,
             wan,
         })
     }

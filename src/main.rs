@@ -1,7 +1,8 @@
+mod config;
 mod db;
 mod report;
 mod router;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result};
 use axum::{
     Json, Router,
     extract::{Query, State},
@@ -12,7 +13,6 @@ use axum::{
 use chrono_tz::Tz;
 use rusqlite::Connection;
 use std::{
-    env,
     sync::{
         Arc,
         atomic::{AtomicU8, Ordering},
@@ -75,10 +75,10 @@ async fn collect(app: &App, router: router::Router) {
             eprintln!(
                 "{}",
                 match status {
-                    1 => "Сбор работает",
-                    2 => "WAN неактивен",
-                    3 => "Ошибка HTTPS REST или формата ответа",
-                    _ => "Ошибка записи или времени",
+                    1 => "Traffic collection is active",
+                    2 => "WAN interface is down",
+                    3 => "RouterOS REST request failed or returned an invalid response",
+                    _ => "Cannot store reading. Check the system clock and SQLite buffer",
                 }
             );
         }
@@ -134,42 +134,31 @@ async fn shutdown() {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let seconds = env::var("POLL_SECONDS")
-        .unwrap_or("10".into())
-        .parse::<i64>()?;
-    ensure!((2..=3600).contains(&seconds));
-    let flush_seconds = env::var("FLUSH_SECONDS")
-        .unwrap_or("300".into())
-        .parse::<u64>()?;
-    ensure!(
-        (1..=3600).contains(&flush_seconds),
-        "FLUSH_SECONDS must be between 1 and 3600"
-    );
-    let path = env::var("DB_PATH").unwrap_or_else(|_| "stats.sqlite".into());
-    let db = db::open(&path)?;
+    let config = config::load()?;
+    let router = router::Router::new(config.wan.clone(), config.router)?;
+    let db = db::open(&config.path).context("Failed to open SQLite database at DB_PATH")?;
     let app = App {
-        path,
+        path: config.path,
         buffer: Arc::new(Mutex::new(db::Buffer::load(&db)?)),
-        wan: env::var("WAN")?,
-        zone: env::var("TIME_ZONE")?.parse()?,
-        step: seconds * 1000,
+        wan: config.wan,
+        zone: config.zone,
+        step: config.poll_seconds * 1000,
         status: Arc::default(),
     };
-    let router = router::Router::new(app.wan.clone())?;
-    let listener = TcpListener::bind(env::var("LISTEN").unwrap_or("127.0.0.1:8080".into())).await?;
+    let listener = TcpListener::bind(config.listen)
+        .await
+        .context("Failed to bind HTTP server to LISTEN")?;
     let (stop, stopped) = oneshot::channel();
     let writer = tokio::spawn(record(
         app.clone(),
         router,
         db,
-        Duration::from_secs(flush_seconds),
+        Duration::from_secs(config.flush_seconds),
         stopped,
     ));
+    let index = include_str!("../web/index.html").replace("{{VERSION}}", env!("CARGO_PKG_VERSION"));
     let routes = Router::new()
-        .route(
-            "/",
-            get(|| async { Html(include_str!("../web/index.html")) }),
-        )
+        .route("/", get(Html(axum::body::Bytes::from(index))))
         .route(
             "/app.js",
             get(|| async {

@@ -72,7 +72,7 @@ volumes:
   stats:
 ```
 
-Run these commands in that directory to install or update NetPulse. The `stats` volume keeps your history across updates. To pin a release, replace `:latest` with `:v0.1.1`.
+Run these commands in that directory to install or update NetPulse. The `stats` volume keeps your history across updates. To pin a release, replace `:latest` with `:v0.1.2`.
 
 ```bash
 docker compose pull
@@ -124,7 +124,7 @@ To skip Compose, run the following command from the directory containing `.env`.
 docker run -d --name netpulse --restart unless-stopped \
   --env-file .env -e LISTEN=0.0.0.0:8080 -e DB_PATH=/data/stats.sqlite \
   -p 127.0.0.1:8080:8080 -v netpulse-data:/data \
-  ghcr.io/bogdannl/mikrotik-netpulse:v0.1.1
+  ghcr.io/bogdannl/mikrotik-netpulse:v0.1.2
 ```
 
 ### Build from source
