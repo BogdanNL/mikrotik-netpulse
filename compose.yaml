@@ -1,0 +1,34 @@
+services:
+  netpulse:
+    build:
+      context: .
+      args:
+        APP_UID: ${APP_UID:-1000}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      ROUTER_URL: ${ROUTER_URL:?Set ROUTER_URL}
+      ROUTER_USER: ${ROUTER_USER:?Set ROUTER_USER}
+      ROUTER_PASSWORD: ${ROUTER_PASSWORD:?Set ROUTER_PASSWORD}
+      CERT_SHA256: ${CERT_SHA256:-}
+      CA_FILE: ${CA_FILE:-}
+      POLL_SECONDS: ${POLL_SECONDS:-10}
+      WAN: ${WAN:-VLAN300}
+      TIME_ZONE: ${TIME_ZONE:-Europe/Amsterdam}
+      DB_PATH: ${DB_PATH:-/data/stats.sqlite}
+      LISTEN: 0.0.0.0:8080
+    ports:
+      - "${PUBLISH_IP:-127.0.0.1}:${PORT:-8080}:8080"
+    volumes:
+      - stats:/data
+      - ./certs:/run/certs:ro
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8080; printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3"]
+      interval: 20s
+      timeout: 4s
+      retries: 3
+      start_period: 5s
+volumes:
+  stats:

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%232364ef'/%3E%3Cpath d='M5 19h6l4-10 6 18 4-11 2 3h4' stroke='white' stroke-width='3' fill='none'/%3E%3C/svg%3E"
+    />
+    <title>NetPulse · Traffic monitor</title>
+    <script>
+      // Apply the saved theme before the stylesheet loads.
+      try {
+        if (localStorage.getItem("netpulse.theme") === "light")
+          document.documentElement.classList.remove("dark");
+        if (localStorage.getItem("netpulse.language") === "ru")
+          document.documentElement.lang = "ru";
+      } catch {
+        // A browser with storage disabled uses the defaults.
+      }
+    </script>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      style="position: absolute; width: 0; height: 0"
+      aria-hidden="true"
+    >
+      <defs>
+        <symbol id="router" viewBox="0 0 24 24">
+          <rect x="2" y="12" width="20" height="8" rx="2.5" />
+          <path d="M5 12V4m14 8V4M6 16h.1m3.3 0h.1M15 16h3" />
+        </symbol>
+        <symbol id="moon" viewBox="0 0 24 24">
+          <path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z" />
+        </symbol>
+        <symbol id="sun" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path
+            d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"
+          />
+        </symbol>
+        <symbol id="info" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v5m0-9v.4" />
+        </symbol>
+        <symbol id="refresh" viewBox="0 0 24 24">
+          <path
+            d="M20.5 10a8.6 8.6 0 0 0-15-3L3 10m0-6v6h6m-5.5 4a8.6 8.6 0 0 0 15 3l2.5-3m0 6v-6h-6"
+          />
+        </symbol>
+        <symbol id="calendar" viewBox="0 0 24 24">
+          <rect x="3" y="5" width="18" height="16" rx="2.5" />
+          <path d="M7.5 3v4m9-4v4M3 10h18" />
+        </symbol>
+        <symbol id="down" viewBox="0 0 24 24">
+          <path d="M19 5 5 19M5 7v12h12" />
+        </symbol>
+        <symbol id="up" viewBox="0 0 24 24">
+          <path d="M5 19 19 5M7 5h12v12" />
+        </symbol>
+        <symbol id="dl" viewBox="0 0 24 24">
+          <path
+            d="M12 3v12m-5-5 5 5 5-5M4 15v4a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-4"
+          />
+        </symbol>
+        <symbol id="ul" viewBox="0 0 24 24">
+          <path
+            d="M12 15V3m-5 5 5-5 5 5M4 15v4a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-4"
+          />
+        </symbol>
+        <symbol id="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+        <symbol id="close" viewBox="0 0 24 24">
+          <path d="M6 6l12 12M6 18 18 6" />
+        </symbol>
+      </defs>
+    </svg>
+    <header>
+      <div class="wrap head">
+        <div class="brand">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="#2364ef" stroke="none" />
+            <path
+              d="M5 19h6l4-10 6 18 4-11 2 3h4"
+              stroke="white"
+              stroke-width="2.8"
+            /></svg
+          >NetPulse
+        </div>
+        <div class="device">
+          <svg><use href="#router" /></svg>MikroTik RB5009UG+S+<span
+            class="port"
+            >—</span
+          >
+        </div>
+        <div class="online"><i></i><span id="status"></span></div>
+        <button id="help" class="plain" data-label="help">
+          <svg><use href="#info" /></svg><span data-i18n="help"></span>
+        </button>
+        <div class="seg" id="language" role="group" data-label="language">
+          <button data-lang="en" lang="en" aria-label="English">EN</button>
+          <button data-lang="ru" lang="ru" aria-label="Русский">RU</button>
+        </div>
+        <button class="icon" id="theme"></button>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="heading">
+        <h1 data-i18n="heading"></h1>
+        <div class="last">
+          <span
+            ><span data-i18n="lastPoll"></span> <time id="clock"></time></span
+          ><button class="icon" id="refreshBtn" data-label="refresh">
+            <svg><use href="#refresh" /></svg>
+          </button>
+        </div>
+      </div>
+      <section id="cards" data-label="current"></section>
+      <section class="panel chart">
+        <div class="toolbar">
+          <h2>
+            <span data-i18n="speed"></span> <small data-i18n="mbps"></small>
+          </h2>
+          <div class="filters">
+            <div class="seg" id="period">
+              <button data-p="hour" data-i18n="hour"></button
+              ><button data-p="day" data-i18n="day"></button
+              ><button data-p="week" data-i18n="week"></button
+              ><button data-p="month" class="active" data-i18n="month"></button>
+            </div>
+            <button class="outline" id="calendarBtn">
+              <svg><use href="#calendar" /></svg><span id="dates"></span
+              ><svg class="tiny"><use href="#chev" /></svg>
+            </button>
+          </div>
+        </div>
+        <div class="legend">
+          <button class="plain" aria-pressed="true" id="download">
+            <i></i><span data-i18n="download"></span></button
+          ><button class="plain orange" aria-pressed="true" id="upload">
+            <i></i><span data-i18n="upload"></span></button
+          ><span id="zoomTip" data-i18n="zoom"></span
+          ><button class="plain" id="reset" hidden data-i18n="reset"></button>
+        </div>
+        <div id="plot">
+          <div id="empty" hidden></div>
+          <canvas id="graph" tabindex="0" data-label="graph"></canvas>
+          <div id="tip" hidden></div>
+        </div>
+        <div id="since"></div>
+      </section>
+      <section class="panel table">
+        <div class="toolbar">
+          <h2 data-i18n="daily"></h2>
+          <div class="filters">
+            <div class="seg" id="units">
+              <button class="active" data-i18n="mb"></button
+              ><button data-i18n="gb"></button>
+            </div>
+            <button class="outline" id="csv">
+              <svg><use href="#dl" /></svg><span data-i18n="export"></span>CSV
+            </button>
+          </div>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="date"></th>
+                <th>
+                  <svg><use href="#down" /></svg
+                  ><span data-column="downloaded"></span>
+                </th>
+                <th>
+                  <svg><use href="#up" /></svg
+                  ><span data-column="uploaded"></span>
+                </th>
+                <th><span data-column="total"></span></th>
+                <th class="bars" data-i18n="volume"></th>
+                <th class="status" data-i18n="coverage"></th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+            <tfoot id="total"></tfoot>
+          </table>
+        </div>
+        <div id="gaps" hidden></div>
+        <div class="bottom">
+          <span id="pages"></span>
+          <div id="pager"></div>
+        </div>
+      </section>
+      <footer>RouterOS 7.25.3 <span></span></footer>
+    </main>
+    <dialog id="dateDialog">
+      <form id="form">
+        <div class="toolbar">
+          <h2 data-i18n="select"></h2>
+          <button class="icon close" type="button" data-label="close">
+            <svg><use href="#close" /></svg>
+          </button>
+        </div>
+        <div class="fields">
+          <label
+            ><span data-i18n="from"></span
+            ><input id="from" type="date" required /></label
+          ><label
+            ><span data-i18n="to"></span><input id="to" type="date" required
+          /></label>
+        </div>
+        <p id="error" role="alert"></p>
+        <button class="submit" data-i18n="apply"></button>
+      </form>
+    </dialog>
+    <dialog id="about">
+      <div class="toolbar">
+        <h2 data-i18n="about"></h2>
+        <button class="icon close" data-label="close">
+          <svg><use href="#close" /></svg>
+        </button>
+      </div>
+      <p data-i18n="speeds"></p>
+      <p data-i18n="volumes"></p>
+      <p data-i18n="gaps"></p>
+      <p data-i18n="controls"></p>
+    </dialog>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

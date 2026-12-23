@@ -1,0 +1,11 @@
+/target/
+/.env
+/credentials.txt
+/certs/
+/node_modules/
+*.sqlite*
+*.pem
+*.csv
+/Screenshot*.png
+*.zip
+/netpulse-*.png
